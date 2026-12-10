@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="robots" content="noindex,nofollow">
+<title>Prototype</title>
+<script>
+// Project sites live at /<repository>/; anything else goes to the site root.
+var parts = location.pathname.split('/');
+location.replace((/\.github\.io$/.test(location.hostname) && parts[1] ? '/' + parts[1] + '/' : '/') + location.hash);
+</script>

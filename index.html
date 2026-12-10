@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Prototype</title>
+<style>
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;display:grid;place-items:center;background:#f4f5f6;color:#111419;font:400 14px/20px system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif}
+main{width:min(360px,calc(100% - 32px));padding:24px;background:#fff;border-radius:12px;box-shadow:0 2px 4px rgba(0,0,0,.06),0 4px 6px rgba(0,0,0,.1)}
+h1{margin:0 0 4px;font-size:18px;line-height:24px;font-weight:600}
+p{margin:0 0 16px;color:#54585f}
+label{display:block;margin-bottom:6px;font-size:12px;line-height:16px;font-weight:500;color:#3c4046}
+input{width:100%;height:36px;padding:8px 12px;border:1px solid #d8dade;border-radius:6px;font:inherit;color:inherit;background:#fff}
+input:focus-visible,button:focus-visible{outline:2px solid #54585f;outline-offset:2px}
+input[aria-invalid=true]{border-color:#c10007}
+button{width:100%;height:36px;margin-top:12px;border:0;border-radius:6px;background:#111419;color:#fff;font:inherit;font-weight:500;cursor:pointer}
+button:disabled{opacity:.6;cursor:default}
+#msg{min-height:20px;margin:8px 0 0;font-size:12px;line-height:16px;color:#c10007}
+#msg.info{color:#54585f}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>Prototype</h1>
+  <p id="lead">Enter the password to open it.</p>
+  <form id="form" hidden>
+    <label for="pw">Password</label>
+    <input id="pw" type="password" autocomplete="current-password" autocapitalize="none" spellcheck="false" required>
+    <button id="go" type="submit">Open</button>
+  </form>
+  <p id="msg" role="status" aria-live="polite"></p>
+  <noscript><p>Turn on JavaScript to open the prototype.</p></noscript>
+</main>
+<script>
+(async function () {
+  const BUILD = '87907eadd9e7877a', ITERATIONS = 600000, KEEP = 'proto-key-' + BUILD;
+  const $ = id => document.getElementById(id), form = $('form'), pw = $('pw'), go = $('go'), msg = $('msg');
+  const say = (text, info) => { msg.textContent = text; msg.className = info ? 'info' : ''; };
+  if (!window.crypto || !crypto.subtle || !window.DecompressionStream) {
+    $('lead').textContent = 'This browser cannot open the prototype.';
+    say('Use a current Chrome, Edge, Safari or Firefox.');
+    return;
+  }
+  const b64 = bytes => btoa(String.fromCharCode(...bytes)), unb64 = text => Uint8Array.from(atob(text), c => c.charCodeAt(0));
+  let bin;
+  const load = async () => {
+    if (bin) return bin;
+    const res = await fetch('site.bin?v=' + BUILD);
+    if (!res.ok) throw new Error('load');
+    return bin = new Uint8Array(await res.arrayBuffer());
+  };
+  // raw: 32 key bytes. Throws Error('password') when the key does not fit.
+  async function open(raw) {
+    const data = await load();
+    const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+    let packed;
+    try { packed = await crypto.subtle.decrypt({name: 'AES-GCM', iv: data.slice(20, 32)}, key, data.slice(32)); }
+    catch (_) { throw new Error('password'); }
+    return new Uint8Array(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+  }
+  async function keyFrom(password) {
+    const data = await load();
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+    return new Uint8Array(await crypto.subtle.deriveBits({name: 'PBKDF2', salt: data.slice(4, 20), iterations: ITERATIONS, hash: 'SHA-256'}, base, 256));
+  }
+  // Runs the decrypted prototype in this window. Its files stay in memory as blob: URLs.
+  function run(data) {
+    const headLength = new DataView(data.buffer).getUint32(0), start = 4 + headLength;
+    const files = JSON.parse(new TextDecoder().decode(data.subarray(4, start)));
+    const bytes = f => data.subarray(start + f.o, start + f.o + f.n), text = f => new TextDecoder().decode(bytes(f));
+    const blob = (content, type) => URL.createObjectURL(new Blob([content], {type}));
+    const isCode = f => /\.(html|js|css)$/.test(f.p);
+    const urls = new Map(files.filter(f => !isCode(f)).map(f => [f.p, blob(bytes(f), f.t)]));
+    // The prototype refers to its pictures and fonts as assets/<file>; point those at the decrypted copies.
+    const paths = /(^|["'(=\s])(?:\.\/)?(assets\/[A-Za-z0-9_.\/=%-]+\.(?:svg|ttf|png))/g;
+    const fix = s => typeof s === 'string' && s.includes('assets/') ? s.replace(paths, (m, pre, p) => urls.has(p) ? pre + urls.get(p) : m) : s;
+    for (const f of files) {
+      if (f.p.endsWith('.css')) urls.set(f.p, blob(fix(text(f)), f.t));
+      else if (f.p.endsWith('.js')) urls.set(f.p, blob(bytes(f), f.t));
+    }
+    const setter = (proto, prop) => { const d = Object.getOwnPropertyDescriptor(proto, prop); Object.defineProperty(proto, prop, {configurable: true, enumerable: d.enumerable, get: d.get, set(v) { d.set.call(this, fix(v)); }}); };
+    setter(Element.prototype, 'innerHTML'); setter(Element.prototype, 'outerHTML'); setter(HTMLImageElement.prototype, 'src');
+    const insert = Element.prototype.insertAdjacentHTML, attr = Element.prototype.setAttribute;
+    Element.prototype.insertAdjacentHTML = function (where, html) { return insert.call(this, where, fix(html)); };
+    Element.prototype.setAttribute = function (name, value) { return attr.call(this, name, name === 'src' || name === 'href' ? fix(value) : value); };
+    const html = fix(text(files.find(f => f.p === 'index.html')))
+      .replace(/(<script\b[^>]*\bsrc=")([^"]+)(")/g, (m, a, p, z) => urls.has(p) ? a + urls.get(p) + z : m)
+      .replace(/(<link\b[^>]*\bhref=")([^"]+)(")/g, (m, a, p, z) => urls.has(p) ? a + urls.get(p) + z : m);
+    document.open(); document.write(html); document.close();
+  }
+  // Same tab, reload: reuse the key kept for this tab only.
+  try {
+    const kept = sessionStorage.getItem(KEEP);
+    if (kept) { run(await open(unb64(kept))); return; }
+  } catch (_) { try { sessionStorage.removeItem(KEEP); } catch (e) {} }
+  form.hidden = false; pw.focus();
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    go.disabled = true; pw.removeAttribute('aria-invalid'); say('Opening…', true);
+    try {
+      const raw = await keyFrom(pw.value.trim()), data = await open(raw);
+      try { sessionStorage.setItem(KEEP, b64(raw)); } catch (_) {}
+      run(data);
+    } catch (err) {
+      go.disabled = false;
+      if (err.message === 'password') { pw.setAttribute('aria-invalid', 'true'); say('Wrong password.'); pw.select(); }
+      else say('Could not open the prototype. Check the connection and try again.');
+    }
+  });
+})();
+</script>
+</body>
+</html>
