@@ -38,7 +38,7 @@ button:disabled{opacity:.6;cursor:default}
 </main>
 <script>
 (async function () {
-  const BUILD = 'c07b318ab473e578', ITERATIONS = 600000, KEEP = 'proto-key-' + BUILD;
+  const BUILD = '2ef0daf489a3614d', ITERATIONS = 600000, KEEP = 'proto-key-' + BUILD;
   const $ = id => document.getElementById(id), form = $('form'), pw = $('pw'), go = $('go'), msg = $('msg');
   const say = (text, info) => { msg.textContent = text; msg.className = info ? 'info' : ''; };
   if (!window.crypto || !crypto.subtle || !window.DecompressionStream) {
